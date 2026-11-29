@@ -6,7 +6,7 @@ and explicitly supply the matching place_curations document when available.
 """
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 
 from bson.decimal128 import Decimal128
@@ -248,6 +248,20 @@ class PlaceSummarySchema(ReadSchema):
             # Recompute badges from the explicitly supplied curation.
             data.pop("badges", None)
         return cls.model_validate(data)
+
+
+class VisitedPlaceSchema(PlaceSummarySchema):
+    """A place the user marked as visited, with when it was first marked."""
+
+    visited_at: datetime | None = None
+
+    @field_validator("visited_at")
+    @classmethod
+    def as_utc(cls, value: datetime | None) -> datetime | None:
+        # MongoDB stores dates in UTC but reads them back without tzinfo.
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value
 
 
 class PlaceCardSchema(PlaceSummarySchema):
