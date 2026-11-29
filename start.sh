@@ -7,6 +7,10 @@ CHECK_ONLY=0
 REFRESH_DATA=0
 SYNC_LATEST=0
 PUBLISH_IMPORTED=0
+DEMO_DATA=0
+DEMO_SEED=42
+DEMO_FILL_PERCENT=60
+DEMO_OPTIONS=0
 COLLECT_ARGS=()
 API_PID=""
 MONGO_PID=""
@@ -20,6 +24,17 @@ while [[ $# -gt 0 ]]; do
         --refresh-data) REFRESH_DATA=1; SYNC_LATEST=1; shift ;;
         --sync-latest) SYNC_LATEST=1; shift ;;
         --publish-imported) PUBLISH_IMPORTED=1; shift ;;
+        --demo-data) DEMO_DATA=1; shift ;;
+        --demo-seed|--demo-fill-percent)
+            [[ $# -ge 2 && -n "$2" ]] || die "$1 exige um valor."
+            if [[ "$1" == --demo-seed ]]; then
+                DEMO_SEED="$2"
+            else
+                DEMO_FILL_PERCENT="$2"
+            fi
+            DEMO_OPTIONS=1
+            shift 2
+            ;;
         --output|--base-url|--page-size|--max-pages|--timeout)
             [[ $# -ge 2 && -n "$2" ]] || die "$1 exige um valor."
             COLLECT_ARGS+=("$1" "$2")
@@ -35,6 +50,9 @@ MongoDB -> esquemas e indices -> testes -> importacao opcional -> API FastAPI.
   --sync-latest       Importa o ultimo snapshot completo, sem nova coleta
   --publish-imported  Publica para teste somente os locais importados em review
                       com localizacao valida; exige uma opcao de importacao
+  --demo-data         Usa spacos_demo e complementa dados ausentes com ficcao
+  --demo-seed VALOR   Seed estavel por local/campo (padrao: 42); exige --demo-data
+  --demo-fill-percent N  Percentual de preenchimento de 0 a 100 (padrao: 60)
   --output DIR        Destino novo ou vazio para --refresh-data
   --base-url URL      Instancia usada na coleta
   --page-size N       Registros por pagina (padrao: 500)
@@ -51,8 +69,18 @@ fi
 if [[ ${#COLLECT_ARGS[@]} -gt 0 && "$REFRESH_DATA" == 0 ]]; then
     die 'As opcoes de coleta exigem --refresh-data.'
 fi
-TOTAL_STEPS=5
-if [[ "$SYNC_LATEST" == 1 ]]; then TOTAL_STEPS=6; fi
+if [[ "$DEMO_OPTIONS" == 1 && "$DEMO_DATA" == 0 ]]; then
+    die '--demo-seed e --demo-fill-percent exigem --demo-data.'
+fi
+[[ "$DEMO_FILL_PERCENT" =~ ^(100|[0-9]{1,2})$ ]] ||
+    die '--demo-fill-percent exige um inteiro entre 0 e 100.'
+[[ -n "${DEMO_SEED//[[:space:]]/}" ]] || die '--demo-seed nao pode ser vazia.'
+if [[ "$DEMO_DATA" == 1 ]]; then
+    # Select the isolated DB before any schema, import, test or API configuration.
+    export MONGODB_DB_NAME=spacos_demo
+    log 'MODO DEMONSTRACAO: banco spacos_demo; complementos ficticios habilitados.'
+fi
+TOTAL_STEPS=$((5 + SYNC_LATEST + DEMO_DATA))
 
 cleanup() {
     local status=$?
@@ -108,14 +136,21 @@ if ! "$PYTHON_BIN" -c \
     "$PYTHON_BIN" -m pip install -e '.[test]'
 fi
 
+# Select the demo DB inside each interpreter, before application imports.
+# An argv array keeps the API process under the existing cleanup lifecycle.
+PYTHON_COMMAND=("$PYTHON_BIN")
+if [[ "$DEMO_DATA" == 1 ]]; then
+    PYTHON_COMMAND+=(-m tools.demo_data.launch)
+fi
+
 # Read only non-secret values. Never source .env as executable shell code.
-STARTUP_CONFIG="$("$PYTHON_BIN" -m app.scripts.startup_config)" ||
+STARTUP_CONFIG="$("${PYTHON_COMMAND[@]}" -m app.scripts.startup_config)" ||
     die 'Configuracao invalida. Verifique as variaveis de ambiente e o arquivo .env.'
 STARTUP_CONFIG="${STARTUP_CONFIG//$'\r'/}"
 read -r API_HOST API_PORT DEFAULT_LOCAL_MONGO <<< "$STARTUP_CONFIG"
 
 if [[ "$CHECK_ONLY" == 0 ]]; then
-    "$PYTHON_BIN" - "$API_HOST" "$API_PORT" <<'PY'
+    "${PYTHON_COMMAND[@]}" - "$API_HOST" "$API_PORT" <<'PY'
 import socket
 import sys
 
@@ -131,7 +166,7 @@ PY
 fi
 
 mongo_ping() {
-    "$PYTHON_BIN" - "$1" <<'PY'
+    "${PYTHON_COMMAND[@]}" - "$1" <<'PY'
 import asyncio
 import sys
 
@@ -187,10 +222,10 @@ if ! mongo_ping 1 >/dev/null 2>&1; then
 fi
 
 log "[3/$TOTAL_STEPS] Aplicando colecoes, validadores e indices"
-"$PYTHON_BIN" -m app.scripts.init_db
+"${PYTHON_COMMAND[@]}" -m app.scripts.init_db
 
 log "[4/$TOTAL_STEPS] Executando testes unitarios e de integracao"
-"$PYTHON_BIN" - <<'PY'
+"${PYTHON_COMMAND[@]}" - <<'PY'
 import os
 import subprocess
 import sys
@@ -206,6 +241,10 @@ test_environment["MONGODB_TEST_URI"] = uri.get_secret_value()
 raise SystemExit(subprocess.call([sys.executable, "-m", "pytest"], env=test_environment))
 PY
 
+if [[ "$DEMO_DATA" == 1 ]]; then
+    "${PYTHON_COMMAND[@]}" -m pytest tools/demo_data/tests --no-cov -q
+fi
+
 if [[ "$SYNC_LATEST" == 1 ]]; then
     log "[5/$TOTAL_STEPS] Preparando os dados do Mapas Culturais"
     if [[ "$REFRESH_DATA" == 1 ]]; then
@@ -216,7 +255,13 @@ if [[ "$SYNC_LATEST" == 1 ]]; then
     if [[ "$PUBLISH_IMPORTED" == 1 ]]; then
         IMPORT_ARGS+=(--publish-imported)
     fi
-    "$PYTHON_BIN" -m app.scripts.import_mapas_snapshot "${IMPORT_ARGS[@]}"
+    "${PYTHON_COMMAND[@]}" -m app.scripts.import_mapas_snapshot "${IMPORT_ARGS[@]}"
+fi
+
+if [[ "$DEMO_DATA" == 1 ]]; then
+    log "[$((5 + SYNC_LATEST))/$TOTAL_STEPS] Complementando dados de demonstracao"
+    "${PYTHON_COMMAND[@]}" -m tools.demo_data --seed "$DEMO_SEED" \
+        --fill-percent "$DEMO_FILL_PERCENT"
 fi
 
 if [[ "$CHECK_ONLY" == 1 ]]; then
@@ -224,20 +269,10 @@ if [[ "$CHECK_ONLY" == 1 ]]; then
     exit 0
 fi
 
-# JWT_SECRET pode vir do terminal ou do .env; so o resultado (0/1) e exposto aqui.
-JWT_SECRET_MISSING="$("$PYTHON_BIN" -c \
-    'from app.core.config import get_settings; print(int(get_settings().jwt_secret is None))')" ||
-    die 'Configuracao invalida. Verifique as variaveis de ambiente e o arquivo .env.'
-if [[ "${JWT_SECRET_MISSING//$'\r'/}" == 1 ]]; then
-    JWT_SECRET="$("$PYTHON_BIN" -c 'import secrets; print(secrets.token_urlsafe(32))')"
-    export JWT_SECRET
-    printf 'Aviso: JWT_SECRET nao definido no terminal nem no .env; usando um segredo temporario.\n'
-    printf 'Os logins expiram quando a API reiniciar. Defina JWT_SECRET no .env para manter as sessoes.\n'
-fi
-
 log "[$TOTAL_STEPS/$TOTAL_STEPS] Iniciando a API em http://$API_HOST:$API_PORT"
 printf 'Documentacao: http://%s:%s/docs\n' "$API_HOST" "$API_PORT"
 printf 'Use Ctrl+C para encerrar a API.\n'
-"$PYTHON_BIN" -m uvicorn app.main:app --host "$API_HOST" --port "$API_PORT" &
+# Generate a missing local JWT secret inside the API's Python process.
+"${PYTHON_COMMAND[@]}" -m app.scripts.serve --host "$API_HOST" --port "$API_PORT" &
 API_PID=$!
 wait "$API_PID"
