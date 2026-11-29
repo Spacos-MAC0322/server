@@ -47,3 +47,5 @@ jobs:
         run: python -m pytest -m 'not integration'
       - name: Integration tests (real MongoDB, combined coverage)
         run: python -m pytest -m integration --cov-append
+      - name: Demo-data development tool (no external services)
+        run: python -m pytest tools/demo_data/tests --no-cov -q

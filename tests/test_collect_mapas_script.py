@@ -165,6 +165,11 @@ def test_start_options_fail_before_preparing_or_changing_data(snapshot_command):
     for arguments in [
         ["--publish-imported"],
         ["--base-url", "https://example.com"],
+        ["--demo-seed", "42"],
+        ["--demo-fill-percent", "60"],
+        ["--demo-data", "--demo-fill-percent", "101"],
+        ["--demo-data", "--demo-fill-percent", "-1"],
+        ["--demo-data", "--demo-seed", "   "],
     ]:
         result = run(*arguments, script_name="start.sh")
         assert result.returncode != 0
