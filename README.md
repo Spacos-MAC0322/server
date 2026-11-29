@@ -1,22 +1,6 @@
 # server
 Backend do projeto Spaços
 
-## Base de demonstracao opcional
-
-Para reutilizar a coleta salva e complementar parte dos dados ausentes com
-valores ficticios e reproduziveis, execute na pasta `server` (Git Bash no Windows):
-
-```bash
-bash setup_and_start.sh --reuse-snapshot --publish-imported \
-  --demo-data --demo-seed 42 --demo-fill-percent 60
-```
-
-O modo demo seleciona `spacos_demo` antes de importar e usa esse banco na API.
-O banco normal nao e copiado nem complementado. Valores existentes sao
-preservados e parte dos campos continua desconhecida. Sem `--demo-data`,
-o fluxo continua igual. Consulte as regras, limites e comandos independentes em
-[tools/demo_data/README.md](tools/demo_data/README.md).
-
 Requer Python 3.12+ e MongoDB acessível localmente ou via Atlas. O cliente usa a
 API assíncrona do PyMongo e compartilha um pool de conexões por execução da API.
 
