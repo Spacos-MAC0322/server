@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 from unittest.mock import AsyncMock
 
 import httpx
@@ -9,6 +10,7 @@ from app.core.http_client import ExternalAPIStatusError, get_http_client
 from app.integrations.sptrans import SPTransClient
 from app.main import app
 from app.services import itinerary_planner
+from app.services.itinerary_planner import SAO_PAULO
 
 PARAMS = {
     "from_lat": -23.592938,
@@ -69,6 +71,54 @@ async def test_transit_returns_typed_leg_and_preserves_coordinate_order(
     assert query.await_args.args == (-23.592938, -46.672727, -23.56, -46.655)
     assert query.await_args.kwargs["include_live"] is False
     assert query.await_args.kwargs["departure_at"].tzinfo is not None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # Naive: São Paulo time (UTC-3 in November, no daylight saving).
+        ("2026-11-28T14:30", datetime(2026, 11, 28, 14, 30, tzinfo=SAO_PAULO)),
+        ("2026-11-28T14:30:00", datetime(2026, 11, 28, 14, 30, tzinfo=SAO_PAULO)),
+        # With an offset: the same instant, whatever offset was sent.
+        ("2026-11-28T17:30:00Z", datetime(2026, 11, 28, 14, 30, tzinfo=SAO_PAULO)),
+        ("2026-11-28T14:30:00-03:00", datetime(2026, 11, 28, 14, 30, tzinfo=SAO_PAULO)),
+    ],
+)
+async def test_departure_at_sets_the_planned_departure(
+    transit_api, monkeypatch, value, expected
+):
+    query = AsyncMock(return_value=[CONNECTION])
+    monkeypatch.setattr(SPTransClient, "find_connections", query)
+    response = await transit_api.get(
+        "/api/itineraries/transit", params=PARAMS | {"departure_at": value}
+    )
+    assert response.status_code == 200
+    departure = query.await_args.kwargs["departure_at"]
+    assert departure == expected
+    assert departure.tzinfo is not None
+
+
+async def test_without_departure_at_uses_the_current_time(transit_api, monkeypatch):
+    query = AsyncMock(return_value=[])
+    monkeypatch.setattr(SPTransClient, "find_connections", query)
+    before = datetime.now(SAO_PAULO)
+    response = await transit_api.get("/api/itineraries/transit", params=PARAMS)
+    assert response.status_code == 200
+    departure = query.await_args.kwargs["departure_at"]
+    assert before <= departure <= datetime.now(SAO_PAULO)
+
+
+@pytest.mark.parametrize(
+    "value", ["amanhã", "2026-11-28T25:00", "28/11/2026 14:30", ""]
+)
+async def test_invalid_departure_at_returns_422(transit_api, monkeypatch, value):
+    query = AsyncMock()
+    monkeypatch.setattr(SPTransClient, "find_connections", query)
+    response = await transit_api.get(
+        "/api/itineraries/transit", params=PARAMS | {"departure_at": value}
+    )
+    assert response.status_code == 422
+    query.assert_not_awaited()
 
 
 @pytest.mark.parametrize("missing", list(PARAMS))
@@ -199,9 +249,10 @@ async def test_slow_transit_query_uses_walking_fallback(transit_api, monkeypatch
 
 def test_openapi_documents_required_coordinates_and_typed_response():
     operation = app.openapi()["paths"]["/api/itineraries/transit"]["get"]
-    params = operation["parameters"]
-    assert {param["name"] for param in params} == set(PARAMS)
-    for param in params:
+    params = {param["name"]: param for param in operation["parameters"]}
+    assert set(params) == set(PARAMS) | {"departure_at"}
+    assert params.pop("departure_at")["required"] is False
+    for param in params.values():
         assert param["required"] is True
         limit = 90 if param["name"].endswith("lat") else 180
         assert param["schema"]["minimum"] == -limit
