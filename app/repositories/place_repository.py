@@ -144,9 +144,13 @@ class PlaceRepository:
         """Apply a prepared MongoDB update (e.g. enrichment backfill) to one place."""
         await self.collection.update_one({"_id": place_id}, dict(update))
 
-    async def find_all(self) -> list[dict]:
-        """Return storage documents of every status, ordered by stable identity."""
-        return await self.collection.find({}).sort("_id", 1).to_list()
+    async def find_all(self, *, exclude_ids: Iterable[str] = ()) -> list[dict]:
+        """Return storage documents of every status, ordered by stable identity.
+
+        exclude_ids leaves out those places (e.g. the ones a user already visited).
+        """
+        query = _exclusion(exclude_ids)
+        return await self.collection.find(query).sort("_id", 1).to_list()
 
     async def find_nearby(
         self, lat: float, lng: float, radius_meters: float
@@ -189,13 +193,16 @@ class PlaceRepository:
         bounds: tuple[float, float, float, float] | None = None,
         near: tuple[float, float, float] | None = None,
         projection: Mapping[str, Any] | None = None,
+        exclude_ids: Iterable[str] = (),
     ) -> list[dict]:
         """Places meeting every condition, optionally within bounds or a radius.
 
         `near` is (lat, lng, radius_km); its results come nearest first, others
         in storage order. Conditions are built by the search service.
+        exclude_ids leaves out those places (e.g. the ones a user already visited).
         """
         query: dict[str, Any] = {"$and": conditions} if conditions else {}
+        query |= _exclusion(exclude_ids)
         if bounds is not None and near is not None:
             raise ValueError("Use bounds or near, not both")
         if bounds is not None:
@@ -204,6 +211,12 @@ class PlaceRepository:
             lat, lng, radius_km = near
             query["location"] = _near_clause(lat, lng, radius_km * 1000)
         return await self.collection.find(query, projection).to_list()
+
+
+def _exclusion(place_ids: Iterable[str]) -> dict:
+    """Query clause leaving out the given place ids ($nin); empty when none."""
+    ids = sorted(set(place_ids))
+    return {"_id": {"$nin": ids}} if ids else {}
 
 
 def _near_clause(lat: float, lng: float, radius_meters: float) -> dict:

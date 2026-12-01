@@ -11,7 +11,9 @@ from app.api.routers.places import get_place_service
 from app.core.config import Settings, get_settings
 from app.core.database import get_database
 from app.core.http_client import get_http_client
+from app.core.security import OptionalUser
 from app.integrations.nominatim import NominatimClient
+from app.repositories.user_repository import UserRepository, get_user_repository
 from app.schemas.geocoding import GeocodeResultSchema
 from app.schemas.place import PlaceCardSchema
 from app.schemas.search import SearchFilterOptionsSchema, SearchFilterParams
@@ -26,6 +28,25 @@ def get_search_service(
     database: Annotated[AsyncDatabase, Depends(get_database)],
 ) -> SearchService:
     return SearchService(database)
+
+
+Users = Annotated[UserRepository, Depends(get_user_repository)]
+HideVisited = Annotated[
+    bool,
+    Query(
+        description="Com true e usuário logado, oculta os espaços que ele marcou "
+        "como visitados (user story #5). Sem login, é ignorado."
+    ),
+]
+
+
+async def _hidden_place_ids(
+    hide_visited: bool, user: dict | None, users: UserRepository
+) -> list[str]:
+    """Ids to leave out: the user's visited places, only when asked and logged in."""
+    if not hide_visited or user is None:
+        return []
+    return await users.visited_place_ids(user["_id"])
 
 
 @router.get(
@@ -47,9 +68,13 @@ def get_search_service(
 async def search_places(
     query: Annotated[SearchFilterParams, Query()],
     service: Annotated[SearchService, Depends(get_search_service)],
+    user: OptionalUser,
+    users: Users,
+    hide_visited: HideVisited = False,
 ) -> list[PlaceCardSchema]:
     try:
-        return await service.search(query)
+        hidden = await _hidden_place_ids(hide_visited, user, users)
+        return await service.search(query, exclude_place_ids=hidden)
     except UnknownInterestGroup as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     except PyMongoError:
@@ -97,9 +122,13 @@ async def get_filter_options(
 )
 async def discover_places(
     service: Annotated[PlaceService, Depends(get_place_service)],
+    user: OptionalUser,
+    users: Users,
+    hide_visited: HideVisited = False,
 ) -> list[PlaceCardSchema]:
     try:
-        return await service.discover_places()
+        hidden = await _hidden_place_ids(hide_visited, user, users)
+        return await service.discover_places(exclude_place_ids=hidden)
     except PyMongoError:
         raise HTTPException(
             status_code=503,

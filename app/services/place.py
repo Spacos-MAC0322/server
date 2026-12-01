@@ -1,6 +1,7 @@
 """Public place listings and details with cultural programming."""
 
 import re
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 
 from pymongo.asynchronous.database import AsyncDatabase
@@ -57,8 +58,11 @@ class PlaceService:
             self.repository, documents, schema=PlaceCardSchema
         )
 
-    async def discover_places(self) -> list[PlaceCardSchema]:
-        documents = await self.repository.find_all()
+    async def discover_places(
+        self, *, exclude_place_ids: Sequence[str] = ()
+    ) -> list[PlaceCardSchema]:
+        """Curated selection; exclude_place_ids hides places already visited (#5)."""
+        documents = await self.repository.find_all(exclude_ids=exclude_place_ids)
         return await summarize_places(
             self.repository, documents, curated_only=True, schema=PlaceCardSchema
         )

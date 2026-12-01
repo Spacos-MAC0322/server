@@ -106,10 +106,19 @@ class SearchService:
     def __init__(self, database: AsyncDatabase):
         self.repository = PlaceRepository(database)
 
-    async def search(self, params: SearchFilterParams) -> list[PlaceCardSchema]:
-        """Matching public places: nearest first with a radius, else by name."""
+    async def search(
+        self, params: SearchFilterParams, *, exclude_place_ids: Sequence[str] = ()
+    ) -> list[PlaceCardSchema]:
+        """Matching public places: nearest first with a radius, else by name.
+
+        exclude_place_ids leaves out places the caller must not show, such as the
+        ones the user already visited (user story #5).
+        """
         documents = await self.repository.find_matching(
-            build_search_conditions(params), bounds=params.bounds, near=params.near
+            build_search_conditions(params),
+            bounds=params.bounds,
+            near=params.near,
+            exclude_ids=exclude_place_ids,
         )
         if params.near is None:
             documents.sort(key=lambda doc: (fold(str(doc.get("name", ""))), doc["_id"]))

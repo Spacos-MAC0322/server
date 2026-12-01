@@ -163,10 +163,12 @@ async def test_search_passes_the_map_area_to_the_repository(client, monkeypatch)
     assert lookup.await_args_list[0].kwargs == {
         "bounds": None,
         "near": (-23.55, -46.63, 2.0),
+        "exclude_ids": [],
     }
     assert lookup.await_args_list[1].kwargs == {
         "bounds": (-23.6, -46.7, -23.5, -46.6),
         "near": None,
+        "exclude_ids": [],
     }
 
 
