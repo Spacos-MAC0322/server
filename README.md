@@ -760,6 +760,40 @@ SPTrans e configure `SPTRANS_GTFS_PATH` com o caminho do ZIP. Por exemplo, use
 `.dev/sptrans/gtfs.zip`; a pasta `.dev/` também é ignorada pelo Git. Atualize esse
 arquivo periodicamente conforme a publicação da SPTrans.
 
+### Configuração local da SPTrans
+
+O GTFS e a Olho Vivo têm usos diferentes, e cada um é opcional:
+
+| Recurso | Usado para | Precisa de |
+| --- | --- | --- |
+| GTFS (ZIP com linhas, paradas e horários programados) | Linhas de ônibus e tempo estimado entre paradas do roteiro (`GET /api/itineraries/transit`), inclusive para datas futuras | `SPTRANS_GTFS_PATH` |
+| API Olho Vivo | Posição dos ônibus e previsão de chegada em tempo real (só veículos em operação; não aceita data ou horário) | `SPTRANS_ENABLED`, `SPTRANS_BASE_URL` e `SPTRANS_TOKEN` |
+
+Sem o GTFS, o trajeto entre paradas mostra apenas a estimativa a pé.
+
+1. Crie uma conta na área de desenvolvedores da SPTrans
+   (<https://www.sptrans.com.br/desenvolvedores/>).
+2. Baixe o GTFS e salve o ZIP em `server/.dev/sptrans/` (crie a pasta se necessário).
+3. Se for usar a Olho Vivo, gere o token em "Meus Aplicativos". Cada pessoa usa o
+   próprio token; não o compartilhe no repositório, em issues ou em PRs.
+4. Copie `.env.example` para `.env` (na pasta `server`) e preencha:
+
+   ```dotenv
+   SPTRANS_GTFS_PATH=.dev/sptrans/gtfs.zip
+   # Opcional, para a Olho Vivo:
+   SPTRANS_ENABLED=true
+   SPTRANS_BASE_URL=https://api.olhovivo.sptrans.com.br/v2.1
+   SPTRANS_TOKEN=seu-token
+   ```
+
+5. Reinicie a API para ela ler o `.env`.
+
+O caminho relativo vale tanto para a API executada na pasta `server` quanto para o
+`docker compose`, cujo contêiner da API usa `/workspace/server` como diretório de
+trabalho. O GTFS é carregado na primeira consulta de trajeto, que demora alguns
+segundos. Se o login da Olho Vivo retornar `false`, confira se o valor no `.env` é o
+token atual do aplicativo em "Meus Aplicativos".
+
 Os métodos `search_lines(terms)`, `search_stops(terms)`,
 `get_line_stops(line_id)` e `get_arrival_predictions(stop_id)` consultam a Olho Vivo,
 com cache de 30 segundos. `find_nearby_stops(lat, lng, radius_m=500)` usa o GTFS,
