@@ -166,6 +166,13 @@ class UserRepository:
         )
         return result.modified_count > 0
 
+    async def visited_place_ids(self, user_id: str) -> list[str]:
+        """Only the ids of the places the user visited, to hide them from searches."""
+        links = await self._user_places.find(
+            {"user_id": user_id, "is_visited": True}, {"place_id": 1, "_id": 0}
+        ).to_list()
+        return [link["place_id"] for link in links]
+
     async def list_visited(self, user_id: str) -> list[VisitedPlaceSchema]:
         """Published places the user visited, most recent visit first."""
         links = (
