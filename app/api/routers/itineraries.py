@@ -1,6 +1,7 @@
 """Itinerary queries, weather and transit estimates for São Paulo."""
 
 from datetime import date as Date
+from datetime import datetime
 from typing import Annotated
 
 import httpx
@@ -25,7 +26,7 @@ from app.schemas.itinerary import (
     TransitLegSchema,
     WeatherResponse,
 )
-from app.services.itinerary_planner import ItineraryPlanner
+from app.services.itinerary_planner import SAO_PAULO, ItineraryPlanner
 
 ITINERARY_NOT_FOUND = "Roteiro não encontrado."
 ITINERARIES_UNAVAILABLE = "Não foi possível consultar os roteiros no momento."
@@ -96,7 +97,9 @@ async def get_weather(
     response_model=TransitLegSchema,
     summary="Estimar deslocamento entre duas coordenadas",
     description=(
-        "Consulta conexões diretas de ônibus pelo GTFS para o horário atual. "
+        "Consulta conexões diretas de ônibus pelo GTFS para o horário de partida "
+        "departure_at (ISO 8601, ex.: 2026-11-28T14:30; sem fuso, vale o horário de "
+        "São Paulo) ou, sem ele, para o horário atual. "
         "A duração é estimada em minutos e inclui caminhada, espera e viagem. "
         "Sem conexão ou com GTFS indisponível, suggested_lines fica vazio e a "
         "duração estima caminhada. from_place_id='origin' e "
@@ -111,7 +114,11 @@ async def get_transit(
     to_lat: Annotated[float, Query(ge=-90, le=90, allow_inf_nan=False)],
     to_lng: Annotated[float, Query(ge=-180, le=180, allow_inf_nan=False)],
     planner: Annotated[ItineraryPlanner, Depends(get_itinerary_planner)],
+    departure_at: Annotated[datetime | None, Query()] = None,
 ) -> TransitLegSchema:
+    # Itineraries are planned in São Paulo time; a naive datetime is local time there.
+    if departure_at is not None and departure_at.tzinfo is None:
+        departure_at = departure_at.replace(tzinfo=SAO_PAULO)
     legs = await planner.calculate_transit_legs(
         [
             {
@@ -122,7 +129,8 @@ async def get_transit(
                 "id": "destination",
                 "location": {"type": "Point", "coordinates": [to_lng, to_lat]},
             },
-        ]
+        ],
+        departure_at=departure_at,
     )
     return legs[0]
 
